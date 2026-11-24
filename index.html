@@ -87,6 +87,16 @@
   // ---------- falar ----------
   function textoComparavel(t) { return semAcento(t).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }
   function chamouAtlas(t) { return /(^| )(atlas|a t l a s)( |$)/.test(textoComparavel(t)); }
+  // O microfone do computador ouve a caixa de som: logo depois de falar, o que for quase igual à própria fala é eco
+  let ultimaFalaAtlas = '', fimFalaAtlas = 0;
+  const palavrasDe = x => textoComparavel(x).split(' ').filter(w => w.length > 1);
+  function ehEco(t) {
+    if (!ultimaFalaAtlas || (!falando && Date.now() - fimFalaAtlas > 2500)) return false;
+    const w = palavrasDe(t);
+    if (w.length < 5) return false; /* "como tá o dia" (resposta curta) nunca é eco */
+    const dela = new Set(palavrasDe(ultimaFalaAtlas));
+    return w.filter(x => dela.has(x)).length / w.length >= 0.8;
+  }
 
   function interromperFala() {
     if (!falando) return false;
@@ -115,12 +125,15 @@
       if (id !== falaId) return;
       pararAudioNeural();
       falando = false; falaAtual = '';
+      fimFalaAtlas = Date.now();
+      descartarOQueOuviu(); // o que o microfone pegou enquanto ele falava era a própria voz: recomeça limpo
       depois && depois();
       voltarAOuvirNoPc();
     };
     if (!texto) { fim(); return; }
     falando = true;
     falaAtual = texto;
+    ultimaFalaAtlas = texto;
     soltarMicrofone(); // o iPhone corta o microfone quando o site fala: solta antes e pede de novo depois
     try { ctx && ctx.state === 'running' && ctx.suspend(); } catch (e) { /* segue */ } // o áudio da página pausa: a voz não falha
     pararAudioNeural();
@@ -207,13 +220,21 @@
     clearTimeout(reinicioRec);
     reinicioRec = setTimeout(() => { if (!enviando && !rec && !maosLivresBloqueado) ouvirPeloNavegador(); }, conversando ? 40 : 250);
   }
+  function descartarOQueOuviu() {
+    if (!rec) return;
+    const velho = rec;
+    rec = null;
+    try { velho.abort(); } catch (e) { /* já encerrou */ }
+  }
   function ouvirPeloNavegador() {
-    rec = new Reconhecimento();
-    rec.lang = 'pt-BR'; rec.interimResults = true; rec.continuous = true;
-    rec.onresult = ev => {
-      if (enviando) return;
+    const este = new Reconhecimento();
+    rec = este;
+    este.lang = 'pt-BR'; este.interimResults = true; este.continuous = true;
+    este.onresult = ev => {
+      if (enviando || rec !== este) return;
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
         const t = ev.results[i][0].transcript.trim();
+        if (ehEco(t)) continue;
         if (falando && !chamouAtlas(t)) continue;
         if (falando && t) interromperFala();
         if (!conversando) {
@@ -231,8 +252,8 @@
         else mostrarFala('Você', t);
       }
     };
-    rec.onerror = ev => {
-      if (ev.error === 'no-speech' || ev.error === 'aborted') return;
+    este.onerror = ev => {
+      if (ev.error === 'no-speech' || ev.error === 'aborted' || rec !== este) return;
       if (ev.error === 'service-not-allowed' || ev.error === 'not-allowed') {
         rec = null;
         if (!conversando) { maosLivresBloqueado = true; estado('Toque no círculo para liberar o microfone'); return; }
@@ -240,8 +261,8 @@
       }
       nota('Erro do reconhecimento: ' + ev.error);
     };
-    rec.onend = () => { rec = null; voltarAOuvirNoPc(); };
-    rec.start();
+    este.onend = () => { if (rec === este) rec = null; voltarAOuvirNoPc(); };
+    este.start();
     estado(conversando ? 'Ouvindo…' : 'Diga “Atlas” para começar', 'ouvindo');
     nota('');
   }
