@@ -87,6 +87,10 @@
   // ---------- falar ----------
   function textoComparavel(t) { return semAcento(t).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }
   function chamouAtlas(t) { return /(^| )(atlas|a t l a s)( |$)/.test(textoComparavel(t)); }
+  // Só estas frases acordam o Atlas: bom dia / boa tarde / boa noite / fala / fala aí / oi / olá + Atlas.
+  // Devolve o que veio depois ('' = só o chamado, ele cumprimenta) ou null (não foi com ele).
+  const ATIVACAO = /(?:^| )(?:bom dia|boa tarde|boa noite|fala(?: a[eiy])?|oi|ola) (?:atlas|a t l a s)(?: (.*))?$/;
+  function ativacao(t) { const m = ATIVACAO.exec(textoComparavel(t)); return m ? (m[1] || '').trim() : null; }
   // O microfone do computador ouve a caixa de som: logo depois de falar, o que for quase igual à própria fala é eco
   let ultimaFalaAtlas = '', fimFalaAtlas = 0;
   const palavrasDe = x => textoComparavel(x).split(' ').filter(w => w.length > 1);
@@ -238,11 +242,12 @@
         if (falando && !chamouAtlas(t)) continue;
         if (falando && t) interromperFala();
         if (!conversando) {
-          if (!ev.results[i].isFinal || !chamouAtlas(t)) continue;
+          if (!ev.results[i].isFinal) continue;
+          const pedido = ativacao(t);
+          if (pedido === null) continue;
           conversando = true;
           mostrarFala('Você', t);
-          const soNome = /^(atlas|a t l a s)$/.test(textoComparavel(t));
-          pensar(soNome ? { inicio: true } : { t }, () => conversando && estado('Ouvindo…', 'ouvindo'));
+          pensar(pedido ? { t: pedido } : { inicio: true }, () => conversando && estado('Ouvindo…', 'ouvindo'));
           continue;
         }
         if (ev.results[i].isFinal && t) {
